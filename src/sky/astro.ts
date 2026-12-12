@@ -50,16 +50,9 @@ function horizontal(hourAngle: number, decl: number, lat: number): Vec3 {
   return [east, up, -north];
 }
 
-export interface AstroOptions {
-  /** hours to add to standard clock time to get local solar time (longitude vs zone meridian) */
-  solarCorrectionHours?: number;
-  /** daylight-saving hours in force at the place; defaults to the device zone's */
-  dstHours?: number;
-}
-
-export function computeAstro(date: Date, latDeg: number, opts: AstroOptions = {}): Astro {
+export function computeAstro(date: Date, latDeg: number): Astro {
   const lat = latDeg * DEG;
-  const solar = clockHours(date) - (opts.dstHours ?? dstHours(date)) + (opts.solarCorrectionHours ?? 0);
+  const solar = clockHours(date) - dstHours(date);
   const H = (solar - 12) * 15 * DEG;
 
   const sunLon = (TAU * (dayOfYear(date) - 80)) / 365.24;
@@ -79,13 +72,13 @@ export function computeAstro(date: Date, latDeg: number, opts: AstroOptions = {}
 }
 
 /** Sunrise and sunset as clock hours for the given day. */
-export function sunTimes(date: Date, latDeg: number, opts: AstroOptions = {}): { rise: number; set: number } {
+export function sunTimes(date: Date, latDeg: number): { rise: number; set: number } {
   const lat = latDeg * DEG;
   const sunLon = (TAU * (dayOfYear(date) - 80)) / 365.24;
   const decl = Math.asin(Math.sin(OBLIQUITY) * Math.sin(sunLon));
   const c =
     (Math.sin(-0.833 * DEG) - Math.sin(lat) * Math.sin(decl)) / (Math.cos(lat) * Math.cos(decl));
   const h0 = (Math.acos(Math.min(1, Math.max(-1, c))) * 12) / Math.PI;
-  const noon = 12 + (opts.dstHours ?? dstHours(date)) - (opts.solarCorrectionHours ?? 0);
+  const noon = 12 + dstHours(date);
   return { rise: noon - h0, set: noon + h0 };
 }

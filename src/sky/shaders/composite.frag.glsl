@@ -18,14 +18,6 @@ uniform float uFade;
 uniform vec3 uMeteorPos;
 uniform vec3 uMeteorDir;
 uniform float uMeteorI;
-uniform float uMeteorTrail;
-/* precipitation, normalised 0..1 on the CPU from mm/h and cm/h */
-uniform float uRain;
-uniform float uSnow;
-uniform float uPrecipSlant; // screen-space lean from the wind
-uniform vec3 uPrecipColor;
-uniform float uFog;
-uniform float uLightning;
 //__COMMON__
 
 float hash12(vec2 p) {
@@ -49,8 +41,7 @@ vec3 starLayer(vec3 d, float scale, float thresh, float seed) {
   vec3 ip = floor(p);
   vec3 fp = p - ip;
   float h = hash13(ip);
-  vec3 result = vec3(0.0);
-  if (h >= thresh) {
+  if (h < thresh) return vec3(0.0);
   vec3 o = 0.3 + 0.4 * hash33(ip);
   float dist = length(fp - o);
   float m = (h - thresh) / (1.0 - thresh);
@@ -59,9 +50,7 @@ vec3 starLayer(vec3 d, float scale, float thresh, float seed) {
   s = s * s * s;
   float tw = 0.72 + 0.28 * sin(uTime * (1.2 + h * 4.0) + h * 97.0);
   vec3 tint = mix(vec3(1.0, 0.8, 0.62), vec3(0.68, 0.8, 1.0), hash13(ip + 3.7));
-  result = tint * s * (0.25 + 2.2 * m * m * m) * tw;
-  }
-  return result;
+  return tint * s * (0.25 + 2.2 * m * m * m) * tw;
 }
 
 vec3 milkyWay(vec3 sd) {
@@ -80,25 +69,22 @@ vec3 milkyWay(vec3 sd) {
   return mix(vec3(0.42, 0.52, 1.0), vec3(1.0, 0.72, 0.62), n2) * glow;
 }
 
-vec4 moon(vec3 rd) { // (colour, disc mask)
-  vec4 result = vec4(0.0);
-  if (dot(rd, uMoonDir) >= 0.985) {
+vec3 moon(vec3 rd, out float mask) {
+  mask = 0.0;
+  if (dot(rd, uMoonDir) < 0.985) return vec3(0.0);
   vec3 mu = normalize(cross(vec3(0.0, 1.0, 0.001), uMoonDir));
   vec3 mv = cross(uMoonDir, mu);
   vec2 q = vec2(dot(rd, mu), dot(rd, mv)) / sin(uMoonRadius);
   float r = length(q);
   float aa = 1.5 * uPix / uMoonRadius;
-  float mask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
-  if (mask > 0.0) {
+  mask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
+  if (mask <= 0.0) return vec3(0.0);
   float z = sqrt(max(1.0 - r * r, 0.0));
   vec3 n = q.x * mu + q.y * mv - z * uMoonDir;
   float lit = smoothstep(-0.04, 0.22, dot(n, uSunDir));
   float tex = textureLod(uWeather, q * 0.11 + 0.3, 0.0).r * 0.6 + textureLod(uWeather, q * 0.37 + 0.7, 0.0).g * 0.4;
   float albedo = 0.55 + 0.45 * smoothstep(0.28, 0.75, tex);
-  result = vec4(uMoonTint * albedo * (lit * (0.72 + 0.28 * z) + 0.018) * mask, mask);
-  }
-  }
-  return result;
+  return uMoonTint * albedo * (lit * (0.72 + 0.28 * z) + 0.018) * mask;
 }
 
 vec3 aces(vec3 x) {
@@ -107,8 +93,8 @@ vec3 aces(vec3 x) {
 
 void main() {
   vec3 rd0 = camRay(vUv);
-  float water = rd0.y < 0.0 ? 1.0 : 0.0;
-  vec3 rd = mirrorDir(rd0);
+  float water;
+  vec3 rd = mirrorDir(rd0, water);
   vec4 scene = texture2D(uScene, vUv);
   vec3 col = scene.rgb;
   float T = scene.a;
@@ -124,9 +110,8 @@ void main() {
   }
 
   // moon
-  vec4 moonCol = moon(rd);
-  float moonMask = moonCol.a;
-  beyond += moonCol.rgb;
+  float moonMask;
+  beyond += moon(rd, moonMask);
   float ma = length(cross(rd, uMoonDir));
   if (dot(rd, uMoonDir) > 0.0) {
     beyond += uMoonTint * uMoonGlow * (0.10 * exp(-ma * ma * 700.0) + 0.022 * exp(-ma * ma * 40.0));
@@ -146,7 +131,7 @@ void main() {
     float along = dot(dl, uMeteorDir);
     float perp = length(dl - along * uMeteorDir);
     float w = max(0.0006, 0.9 * uPix);
-    float trailLen = uMeteorTrail;
+    float trailLen = 0.075;
     float body = smoothstep(-trailLen, -trailLen * 0.25, along) * step(along, 0.0);
     float taper = exp(along * 26.0);
     float core = 1.0 - smoothstep(0.0, w, perp);
@@ -172,50 +157,6 @@ void main() {
     float mg = pow(max(dot(rv, uMoonDir), 0.0), 1200.0);
     col += (uSunDisc * sg * 1.4 + uMoonTint * uMoonGlow * mg * 2.0) * T;
   }
-
-  // precipitation: three depth layers of streaks / flakes, leaning with the wind.
-  // Drawn in screen space, in front of the sky but behind nothing else.
-  if (uRain > 0.003) {
-    float rainA = 0.0;
-    for (int i = 0; i < 3; i++) {
-      float fi = float(i);
-      float depth = 1.0 - fi * 0.28;
-      vec2 p = vec2(vUv.x * uAspect + uPrecipSlant * (1.0 - vUv.y) * depth, vUv.y);
-      float cols = mix(115.0, 52.0, fi);
-      float colId = floor(p.x * cols);
-      float h = hash12(vec2(colId, fi * 17.0));
-      float fall = fract(p.y * mix(2.6, 1.5, fi) + uTime * mix(1.5, 0.85, fi) * (0.75 + h * 0.5) + h * 7.0);
-      float streak = smoothstep(0.14, 0.0, abs(fract(p.x * cols) - 0.5));
-      float body = smoothstep(0.0, 0.05, fall) * smoothstep(0.3, 0.12, fall);
-      rainA += streak * body * step(h, uRain * 0.62) * depth;
-    }
-    rainA = clamp(rainA, 0.0, 1.0) * mix(0.05, 0.3, uRain);
-    col = mix(col, uPrecipColor, rainA);
-    col += uPrecipColor * rainA * 0.18;
-  }
-  if (uSnow > 0.003) {
-    float snowA = 0.0;
-    for (int i = 0; i < 3; i++) {
-      float fi = float(i);
-      float scale = mix(46.0, 20.0, fi);
-      vec2 p = vec2(vUv.x * uAspect, vUv.y);
-      p.x += uPrecipSlant * 0.35 * (1.0 - vUv.y) + sin(uTime * (0.5 + fi * 0.23) + vUv.y * 9.0) * 0.006;
-      p.y += uTime * mix(0.055, 0.028, fi);
-      vec2 cell = floor(p * scale);
-      float h = hash12(cell + fi * 31.0);
-      vec2 centre = vec2(h, fract(h * 7.31)) + vec2(sin(uTime * (0.8 + h) + h * 40.0) * 0.16, 0.0);
-      float d = length(fract(p * scale) - centre);
-      float flake = smoothstep(mix(0.07, 0.15, h), 0.015, d) * step(h, uSnow * 0.62);
-      snowA += flake * (1.0 - fi * 0.25);
-    }
-    snowA = clamp(snowA, 0.0, 1.0) * mix(0.14, 0.5, uSnow);
-    col = mix(col, uPrecipColor * 1.25, snowA);
-  }
-  if (uFog > 0.003 && water < 0.5) {
-    float horizon = pow(1.0 - clamp(rd.y, 0.0, 1.0), 2.0);
-    col = mix(col, uPrecipColor * 0.9, uFog * horizon * 0.35);
-  }
-  col += vec3(0.72, 0.8, 1.0) * uLightning * 0.22;
 
   col = aces(col * uExposure);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));

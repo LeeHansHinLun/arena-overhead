@@ -38,11 +38,8 @@ void main() {
   for (int i = 0; i < N; i++) {
     float f = float(i + 1) / float(N);
     float t1 = L * f * f;
-    // assignment form (not initialisers) so these become shader variables:
-    // on the TSL path an initialiser is a lazy expression, re-evaluated
-    // after tPrev has already been updated below
-    float ds; ds = t1 - tPrev;
-    float t; t = tPrev + 0.5 * ds;
+    float ds = t1 - tPrev;
+    float t = tPrev + 0.5 * ds;
     tPrev = t1;
     vec3 p = ro + rd * t;
     float h = max(length(p) - RP, 0.0);
@@ -55,8 +52,8 @@ void main() {
     for (int j = 0; j < M; j++) {
       float g = float(j + 1) / float(M);
       float s1 = L2 * g * g;
-      float dss; dss = s1 - sPrev;
-      float s; s = sPrev + 0.5 * dss;
+      float dss = s1 - sPrev;
+      float s = sPrev + 0.5 * dss;
       sPrev = s1;
       float hj = max(length(p + uSunDir * s) - RP, -40.0);
       jR += exp(-hj / HR) * dss;

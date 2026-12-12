@@ -5,7 +5,6 @@ uniform vec3 uCamFwd;
 uniform float uTanFov;
 uniform float uAspect;
 uniform float uWaterTime;
-uniform float uWaterRough; // 0 glassy .. 1 storm-whipped, from the wind
 
 vec3 camRay(vec2 uv) {
   vec2 p = uv * 2.0 - 1.0;
@@ -22,18 +21,19 @@ vec2 waterGrad(vec2 p, float t) {
   return g;
 }
 
-// No out parameters anywhere: the GLSL->TSL transpiler does not propagate
-// them, so callers derive side values themselves (water = rd.y < 0 ? 1 : 0).
-vec3 mirrorDir(vec3 rd) {
+vec3 mirrorDir(vec3 rd, out float water) {
+  water = 0.0;
+  if (rd.y >= 0.0) return rd;
+  water = 1.0;
   float inv = 1.0 / max(-rd.y, 0.004);
   vec2 p = rd.xz * inv;
   float t = uWaterTime;
   p += 0.35 * sin(p.yx * 0.63 + t * 0.21);
-  vec2 g = waterGrad(p * mix(0.7, 1.9, uWaterRough), t * mix(0.7, 1.8, uWaterRough)) * mix(0.008, 0.055, uWaterRough) * exp(-inv * 0.05);
+  vec2 g = waterGrad(p, t) * 0.02 * exp(-inv * 0.05);
   vec3 n = normalize(vec3(g.x, 1.0, g.y));
   vec3 r = reflect(rd, n);
   r.y = abs(r.y) + 0.0015;
-  return rd.y >= 0.0 ? rd : normalize(r);
+  return normalize(r);
 }
 
 float waterRefl(float cy) {

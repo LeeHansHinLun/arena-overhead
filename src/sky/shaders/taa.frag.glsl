@@ -18,7 +18,8 @@ void main() {
   vec2 puv = vec2(dot(rd, uPrevRight) / (z * uPrevTanFov * uAspect), dot(rd, uPrevUp) / (z * uPrevTanFov)) * 0.5 + 0.5;
   if (uBlend >= 1.0 || z <= 0.0 || puv.x < 0.0 || puv.x > 1.0 || puv.y < 0.0 || puv.y > 1.0) {
     gl_FragColor = cur;
-  } else {
+    return;
+  }
   vec4 hist = texture2D(uHistory, puv);
   vec4 a = texture2D(uCurrent, vUv + vec2(uTexel.x, 0.0));
   vec4 b = texture2D(uCurrent, vUv - vec2(uTexel.x, 0.0));
@@ -29,5 +30,4 @@ void main() {
   vec4 pad = (mx - mn) * 0.3 + 0.002;
   hist = clamp(hist, mn - pad, mx + pad);
   gl_FragColor = mix(hist, cur, uBlend);
-  }
 }
