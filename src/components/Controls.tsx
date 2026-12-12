@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AMBIENCE_MODES, type AmbienceMode } from "../sky/audio";
+import { AMBIENCE_LAYERS, type AmbienceLayer } from "../sky/audio";
 import type { SkySnapshot } from "../sky/engine";
 
 export const SPEEDS = [1, 120, 1200];
@@ -7,13 +7,14 @@ export const SPEEDS = [1, 120, 1200];
 interface Props {
   visible: boolean;
   snapshot: SkySnapshot;
-  sound: AmbienceMode | null;
+  soundLayers: ReadonlySet<AmbienceLayer>;
   fullscreen: boolean;
   canFullscreen: boolean;
   onHours: (h: number) => void;
   onLive: () => void;
   onSpeed: () => void;
-  onSoundMode: (m: AmbienceMode | null) => void;
+  onToggleLayer: (l: AmbienceLayer) => void;
+  onAllLayers: (on: boolean) => void;
   onFullscreen: () => void;
   /** true while a control is hovered, focused or dragged, so the HUD stays up */
   onHold: (held: boolean) => void;
@@ -68,12 +69,10 @@ export default function Controls(p: Props) {
 
   const pct = (h: number) => `${(Math.min(24, Math.max(0, h)) / 24) * 100}%`;
   const speedIndex = Math.max(0, SPEEDS.indexOf(s.speed));
-  const soundLabel = p.sound ? AMBIENCE_MODES.find((m) => m.id === p.sound)?.label : null;
-
-  const choose = (m: AmbienceMode | null) => {
-    p.onSoundMode(m);
-    setMenuOpen(false);
-  };
+  const soundOn = p.soundLayers.size > 0;
+  const soundLabel = AMBIENCE_LAYERS.filter((l) => p.soundLayers.has(l.id))
+    .map((l) => l.label)
+    .join(", ");
 
   return (
     <div className="hud" data-on={p.visible} >
@@ -89,19 +88,16 @@ export default function Controls(p: Props) {
           <button
             type="button"
             className="hud-btn"
-            onClick={() => {
-              if (p.sound === null) p.onSoundMode("full");
-              else setMenuOpen((o) => !o);
-            }}
-            aria-pressed={p.sound !== null}
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-pressed={soundOn}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            aria-label="Sound"
-            title={soundLabel ? `Sound · ${soundLabel}` : "Sound"}
+            aria-label="Ambience layers"
+            title={soundOn ? `Ambience · ${soundLabel}` : "Ambience"}
           >
             <svg {...icon}>
               <path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5H4Z" />
-              {p.sound !== null ? (
+              {soundOn ? (
                 <>
                   <path d="M15.5 9.2a4 4 0 0 1 0 5.6" />
                   <path d="M18 6.8a7.4 7.4 0 0 1 0 10.4" />
@@ -115,24 +111,40 @@ export default function Controls(p: Props) {
           {menuOpen && (
             <>
               <button type="button" className="hud-backdrop" aria-label="Close" onClick={() => setMenuOpen(false)} />
-              <div className="hud-menu" role="menu" aria-label="Ambience">
-                {AMBIENCE_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={p.sound === m.id}
-                    className="hud-menu-item"
-                    data-active={p.sound === m.id}
-                    onClick={() => choose(m.id)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+              <div className="hud-menu" role="menu" aria-label="Ambience layers">
+                <div className="hud-menu-title">Ambience</div>
+                {AMBIENCE_LAYERS.map((l) => {
+                  const active = p.soundLayers.has(l.id);
+                  return (
+                    <button
+                      key={l.id}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={active}
+                      className="hud-menu-item"
+                      data-active={active}
+                      title={l.hint}
+                      onClick={() => p.onToggleLayer(l.id)}
+                    >
+                      <span className="hud-toggle" data-on={active} aria-hidden="true">
+                        <i />
+                      </span>
+                      <span className="hud-menu-label">
+                        {l.label}
+                        <small>{l.hint}</small>
+                      </span>
+                    </button>
+                  );
+                })}
                 <div className="hud-menu-sep" />
-                <button type="button" className="hud-menu-item" onClick={() => choose(null)}>
-                  Off
-                </button>
+                <div className="hud-menu-row">
+                  <button type="button" className="hud-menu-item hud-menu-mini" onClick={() => p.onAllLayers(true)}>
+                    All on
+                  </button>
+                  <button type="button" className="hud-menu-item hud-menu-mini" onClick={() => p.onAllLayers(false)}>
+                    All off
+                  </button>
+                </div>
               </div>
             </>
           )}

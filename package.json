@@ -1,12 +1,14 @@
 {
-  "name": "react-vite-tailwind",
+  "name": "overhead",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/*.test.mjs\""
   },
   "dependencies": {
     "clsx": "2.1.1",

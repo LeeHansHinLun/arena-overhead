@@ -77,23 +77,20 @@ export class Flock {
     this.geometry.instanceCount = 0;
 
     if (backend === "webgpu") {
-      const mats = buildBirdMaterials();
-      this.material = {
-        material: mats.normal.material,
-        uniforms: Object.assign(mats.normal.uniforms, {
-          uMirror: { value: 1 },
-          uAlpha: { value: 0 },
-          uColor: { value: new THREE.Color(0.035, 0.04, 0.055) },
-        }),
+      // uniforms go in before transpilation so the TSL nodes capture these objects
+      const normalUniforms = {
+        uMirror: { value: 1 },
+        uAlpha: { value: 0 },
+        uColor: { value: new THREE.Vector3(0.035, 0.04, 0.055) },
       };
-      this.mirrorMaterial = {
-        material: mats.mirrored.material,
-        uniforms: Object.assign(mats.mirrored.uniforms, {
-          uMirror: { value: -1 },
-          uAlpha: { value: 0 },
-          uColor: { value: new THREE.Color(0.035, 0.04, 0.055) },
-        }),
+      const mirrorUniforms = {
+        uMirror: { value: -1 },
+        uAlpha: { value: 0 },
+        uColor: { value: new THREE.Vector3(0.035, 0.04, 0.055) },
       };
+      const mats = buildBirdMaterials(normalUniforms, mirrorUniforms);
+      this.material = { material: mats.normal.material, uniforms: mats.normal.uniforms };
+      this.mirrorMaterial = { material: mats.mirrored.material, uniforms: mats.mirrored.uniforms };
     } else {
       const make = (mirror: number): BirdMaterial => {
         const material = new THREE.ShaderMaterial({

@@ -1,16 +1,20 @@
 /*
- * A generative soundscape: wind, a slow drone, sparse bells, birdsong by day, crickets by night.
- * Four modes share the same graph; each one just opens or closes a bus.
+ * A generative soundscape built from independent layers, each toggled on its
+ * own bus: wind, a slow drone, sparse bells, birdsong/crickets, and rain
+ * whose level follows the real (or overridden) weather.
  */
 
-export type AmbienceMode = "full" | "atmosphere" | "drone" | "nature";
+export type AmbienceLayer = "wind" | "drone" | "bells" | "nature" | "rain";
 
-export const AMBIENCE_MODES: { id: AmbienceMode; label: string }[] = [
-  { id: "full", label: "Full" },
-  { id: "atmosphere", label: "Atmosphere" },
-  { id: "drone", label: "Drone" },
-  { id: "nature", label: "Nature" },
+export const AMBIENCE_LAYERS: { id: AmbienceLayer; label: string; hint: string }[] = [
+  { id: "wind", label: "Wind", hint: "air moving over the water" },
+  { id: "drone", label: "Drone", hint: "a slow chord under everything" },
+  { id: "bells", label: "Bells", hint: "sparse, far-off" },
+  { id: "nature", label: "Nature", hint: "birdsong by day, crickets by night" },
+  { id: "rain", label: "Rain", hint: "follows the weather overhead" },
 ];
+
+export const ALL_LAYERS: AmbienceLayer[] = AMBIENCE_LAYERS.map((l) => l.id);
 
 const DAY_SCALE = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99];
 const NIGHT_SCALE = [293.66, 349.23, 392.0, 440.0, 523.25, 587.33, 698.46];
@@ -18,13 +22,18 @@ const NIGHT_SCALE = [293.66, 349.23, 392.0, 440.0, 523.25, 587.33, 698.46];
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 export class Ambience {
-  mode: AmbienceMode = "full";
+  layers = new Set<AmbienceLayer>(ALL_LAYERS);
 
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private windBus!: GainNode;
   private padBus!: GainNode;
   private eventBus!: GainNode;
+  private bellBus!: GainNode;
+  private rainBus!: GainNode;
+  private rainGain!: GainNode;
+  private rainFilter!: BiquadFilterNode;
+  private windLevel!: GainNode;
   private reverb!: ConvolverNode;
   private majorThird!: GainNode;
   private minorThird!: GainNode;
@@ -35,13 +44,15 @@ export class Ambience {
   private on = false;
   private nextBell = 0;
   private nextSong = 0;
+  private nextThunder = 0;
+  private weather = { rainMmH: 0, snowCmH: 0, windKmh: 12, gustKmh: 20, thunderstorm: 0 };
 
   get enabled() {
     return this.on;
   }
 
   private get eventsOn() {
-    return this.mode === "full" || this.mode === "nature";
+    return this.layers.has("nature");
   }
 
   async enable() {
@@ -53,7 +64,7 @@ export class Ambience {
     this.master.gain.cancelScheduledValues(t);
     this.master.gain.setTargetAtTime(0.7, t, 1.1);
     this.on = true;
-    this.applyMode(t);
+    this.applyLayers(t);
     this.nextBell = t + rand(4, 9);
     this.nextSong = t + rand(2, 6);
     for (const c of this.crickets) c.next = t + rand(0.2, 1);
@@ -72,16 +83,37 @@ export class Ambience {
     this.suspendTimer = window.setTimeout(() => void ctx.suspend(), 2200);
   }
 
-  setMode(mode: AmbienceMode) {
-    this.mode = mode;
-    if (this.ctx && this.on) this.applyMode(this.ctx.currentTime);
+  setLayers(layers: ReadonlySet<AmbienceLayer>) {
+    this.layers = new Set(layers);
+    if (this.ctx && this.on) this.applyLayers(this.ctx.currentTime);
   }
 
-  private applyMode(t: number) {
-    const k = 1.4;
-    this.windBus.gain.setTargetAtTime(1, t, k);
-    this.padBus.gain.setTargetAtTime(this.mode === "full" || this.mode === "drone" ? 1 : 0, t, k);
-    this.eventBus.gain.setTargetAtTime(this.eventsOn ? 1 : 0, t, k);
+  private applyLayers(t: number) {
+    const k = 1.1;
+    const on = (l: AmbienceLayer) => (this.layers.has(l) ? 1 : 0);
+    this.windBus.gain.setTargetAtTime(on("wind"), t, k);
+    this.padBus.gain.setTargetAtTime(on("drone"), t, k);
+    this.eventBus.gain.setTargetAtTime(on("nature"), t, k);
+    this.bellBus.gain.setTargetAtTime(on("bells"), t, k);
+    this.rainBus.gain.setTargetAtTime(on("rain"), t, k);
+    this.applyWeather(t);
+  }
+
+  /** Rain, snow-hush, wind strength and thunder follow the sky's weather. */
+  setWeather(w: { rainMmH: number; snowCmH: number; windKmh: number; gustKmh: number; thunderstorm: number }) {
+    this.weather = w;
+    if (this.ctx && this.on) this.applyWeather(this.ctx.currentTime);
+  }
+
+  private applyWeather(t: number) {
+    if (!this.ctx) return;
+    const w = this.weather;
+    const rainLevel = Math.min(1, Math.sqrt(w.rainMmH / 6)) * 0.5 +
+      Math.min(1, Math.sqrt(w.snowCmH / 2)) * 0.12;
+    this.rainGain.gain.setTargetAtTime(rainLevel, t, 1.6);
+    this.rainFilter.frequency.setTargetAtTime(w.snowCmH > w.rainMmH ? 900 : 2600 + w.rainMmH * 220, t, 1.6);
+    const windLevel = 0.35 + Math.min(1.5, w.windKmh / 38);
+    this.windLevel.gain.setTargetAtTime(windLevel, t, 2.2);
   }
 
   /** 0 = night, 1 = day */
@@ -135,12 +167,18 @@ export class Ambience {
     this.reverb.connect(wet).connect(this.master);
 
     this.windBus = ctx.createGain();
-    this.windBus.connect(this.master);
+    this.windLevel = ctx.createGain();
+    this.windLevel.gain.value = 0.7;
+    this.windBus.connect(this.windLevel).connect(this.master);
     this.padBus = ctx.createGain();
     this.padBus.connect(this.master);
     this.padBus.connect(this.reverb);
     this.eventBus = ctx.createGain();
     this.eventBus.connect(this.master);
+    this.bellBus = ctx.createGain();
+    this.bellBus.connect(this.master);
+    this.rainBus = ctx.createGain();
+    this.rainBus.connect(this.master);
 
     const lfo = (freq: number, depth: number, target: AudioParam) => {
       const o = ctx.createOscillator();
@@ -188,6 +226,21 @@ export class Ambience {
     const airGain = ctx.createGain();
     airGain.gain.value = 0.006;
     source(1.3).connect(air).connect(airGain).connect(this.windBus);
+
+    // --- rain: filtered noise, level set from the weather feed
+    this.rainFilter = ctx.createBiquadFilter();
+    this.rainFilter.type = "bandpass";
+    this.rainFilter.frequency.value = 2800;
+    this.rainFilter.Q.value = 0.45;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    source(1.7).connect(this.rainFilter).connect(this.rainGain).connect(this.rainBus);
+    const patter = ctx.createBiquadFilter();
+    patter.type = "highpass";
+    patter.frequency.value = 5200;
+    const patterGain = ctx.createGain();
+    patterGain.gain.value = 0.35;
+    source(2.3).connect(patter).connect(patterGain).connect(this.rainGain);
 
     // --- drone
     const padFilter = ctx.createBiquadFilter();
@@ -302,12 +355,18 @@ export class Ambience {
     const ctx = this.ctx;
     if (!ctx || !this.on) return;
     const now = ctx.currentTime;
-    if (!this.eventsOn) return;
 
-    if (now >= this.nextBell) {
+    if (this.layers.has("bells") && now >= this.nextBell) {
       this.bell(now + 0.05);
       this.nextBell = now + rand(7, 22);
     }
+
+    if (this.layers.has("rain") && this.weather.thunderstorm > 0.15 && now >= this.nextThunder) {
+      this.thunder(now + 0.05);
+      this.nextThunder = now + rand(6, 20) / Math.max(0.3, this.weather.thunderstorm);
+    }
+
+    if (!this.eventsOn) return;
 
     if (now >= this.nextSong) {
       if (this.day > 0.35) this.song(now + 0.05);
@@ -331,6 +390,26 @@ export class Ambience {
     }
   };
 
+  /** A distant rumble: lowpassed noise swelling and decaying over seconds. */
+  private thunder(t: number) {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise(ctx, 4);
+    src.playbackRate.value = 0.32;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(220, t);
+    lp.frequency.exponentialRampToValueAtTime(55, t + 2.8);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.exponentialRampToValueAtTime(0.16 * this.weather.thunderstorm, t + rand(0.25, 0.7));
+    env.gain.exponentialRampToValueAtTime(0.0001, t + rand(2.6, 4.2));
+    src.connect(lp).connect(env);
+    src.start(t);
+    src.stop(t + 4.5);
+    this.output(env, rand(-0.5, 0.5), 0.5, this.rainBus);
+  }
+
   private bell(t: number) {
     const ctx = this.ctx!;
     const scale = Math.random() < this.day ? DAY_SCALE : NIGHT_SCALE;
@@ -353,7 +432,7 @@ export class Ambience {
       o.start(t);
       o.stop(t + attack + decay + 0.1);
     }
-    this.output(env, rand(-0.6, 0.6), 0.9, this.eventBus);
+    this.output(env, rand(-0.6, 0.6), 0.9, this.bellBus);
   }
 
   private song(t: number) {
